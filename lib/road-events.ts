@@ -9,7 +9,7 @@ import {
 } from 'firebase/firestore';
 
 import { db } from '@/lib/firebase';
-import type { RoadEvent, RoadEventSeverity, RoadEventType } from '@/types/road-event';
+import type { RoadEvent, RoadEventType } from '@/types/road-event';
 
 const COLLECTION = 'roadEvents';
 
@@ -42,19 +42,22 @@ export function subscribeToActiveRoadEvents(
 
 /**
  * Write a user-submitted RoadEvent at the given point from the report form's values.
- * `title`/`type`/`severity` come from the form; `status: 'pending'` and
+ * `title`/`type` come from the form; `severity`, `status: 'pending'`, and
  * `source.kind: 'user'` stay hardcoded here — they are moderation/provenance
  * guarantees, not user input. Rejections (e.g. permission-denied) propagate to the
  * caller so the UI can surface them. `id` is omitted — `doc.id` is authoritative.
  */
 export async function submitDraftReport(
   coordinate: { latitude: number; longitude: number },
-  input: { title: string; type: RoadEventType; severity: RoadEventSeverity; description?: string },
+  input: { title: string; type: RoadEventType; description?: string },
 ): Promise<void> {
   const now = Date.now();
   const report: Omit<RoadEvent, 'id'> = {
     type: input.type,
-    severity: input.severity,
+    // Severity is assigned during moderation, not by the reporter — residents can't
+    // judge it well and it inflates. Default 'medium'; same code-level guarantee as
+    // status:'pending' / source.kind:'user'.
+    severity: 'medium',
     title: input.title,
     latitude: coordinate.latitude,
     longitude: coordinate.longitude,

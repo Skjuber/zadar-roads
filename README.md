@@ -105,14 +105,15 @@ the alternative (swallowing the gesture near pins) is worse in a dense area.
 **A draggable draft pin.** The dropped pin is draggable, so a reporter can nudge it
 onto the exact spot before committing, rather than having to long-press repeatedly.
 
-**A form that cannot drift from the schema.** The report form's Type and Severity
-choices are not a hand-written list. They are derived from the `RoadEventType` and
-`RoadEventSeverity` unions through `Record<RoadEventType, string>` /
-`Record<RoadEventSeverity, string>` label maps (`components/report-form.tsx`). Because
-a `Record` keyed by a union must have an entry for every member, adding or removing a
-union member makes the form fail to compile until the maps are updated — the UI can't
+**A form that cannot drift from the schema.** The report form's Type choices are not a
+hand-written list. They are derived from the `RoadEventType` union through a
+`Record<RoadEventType, string>` label map (`components/report-form.tsx`). Because a
+`Record` keyed by a union must have an entry for every member, adding or removing a
+union member makes the form fail to compile until the map is updated — the UI can't
 silently fall out of sync with the type. Title is required (submit is disabled until
-it has content); description is optional.
+it has content); description is optional. Severity is deliberately **not** a reporter
+input — residents aren't well placed to judge it and it is the field most prone to
+inflation — so it is assigned during moderation, not collected here.
 
 **User position.** `hooks/use-user-location.ts` requests foreground location
 permission on mount and takes a single position fix, used once to recenter the map on

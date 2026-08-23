@@ -13,16 +13,15 @@ import {
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { useThemeColor } from '@/hooks/use-theme-color';
-import type { RoadEventSeverity, RoadEventType } from '@/types/road-event';
+import type { RoadEventType } from '@/types/road-event';
 
 export type ReportFormValues = {
   title: string;
   type: RoadEventType;
-  severity: RoadEventSeverity;
   description?: string;
 };
 
-// Chip options are derived from the RoadEvent unions via Record<Union, string> label maps: a
+// Type options are derived from the RoadEventType union via a Record<Union, string> label map: a
 // Record keyed by the union forces tsc to error if a member is missing, so display labels can't
 // silently drift from types/road-event.ts. Only the display text is Croatian — the keys (the
 // stored union values) are unchanged.
@@ -33,13 +32,7 @@ const TYPE_LABELS: Record<RoadEventType, string> = {
   accident: 'Nesreća',
   other: 'Ostalo',
 };
-const SEVERITY_LABELS: Record<RoadEventSeverity, string> = {
-  low: 'Blago',
-  medium: 'Umjereno',
-  high: 'Ozbiljno',
-};
 const TYPE_OPTIONS = Object.keys(TYPE_LABELS) as RoadEventType[];
-const SEVERITY_OPTIONS = Object.keys(SEVERITY_LABELS) as RoadEventSeverity[];
 
 type Props = {
   visible: boolean;
@@ -53,7 +46,6 @@ export function ReportForm({ visible, submitting, error, onSubmit, onClose }: Pr
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [type, setType] = useState<RoadEventType>('construction');
-  const [severity, setSeverity] = useState<RoadEventSeverity>('low');
 
   const textColor = useThemeColor({}, 'text');
   const iconColor = useThemeColor({}, 'icon');
@@ -140,9 +132,6 @@ export function ReportForm({ visible, submitting, error, onSubmit, onClose }: Pr
             <ThemedText style={styles.label}>Vrsta</ThemedText>
             {renderChips(TYPE_OPTIONS, TYPE_LABELS, type, setType)}
 
-            <ThemedText style={styles.label}>Ozbiljnost</ThemedText>
-            {renderChips(SEVERITY_OPTIONS, SEVERITY_LABELS, severity, setSeverity)}
-
             {error && (
               <ThemedText style={[styles.error, { color: iconColor }]}>
                 Slanje nije uspjelo: {error}
@@ -158,7 +147,6 @@ export function ReportForm({ visible, submitting, error, onSubmit, onClose }: Pr
                   onSubmit({
                     title: title.trim(),
                     type,
-                    severity,
                     description: description.trim() || undefined,
                   })
                 }
