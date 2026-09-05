@@ -44,16 +44,12 @@ export function subscribeToActiveRoadEvents(
  * Write a user-submitted RoadEvent at the given point from the report form's values.
  * `title`/`type` come from the form; `severity`, `status: 'pending'`, and
  * `source.kind: 'user'` stay hardcoded here — they are moderation/provenance
- * guarantees, not user input. `end` is an optional second coordinate: when present the
- * event is a stretch (renders as a line), when absent it's a single point — same
- * `if (present)` optional-field pattern as `description`. Rejections (e.g.
- * permission-denied) propagate to the caller so the UI can surface them. `id` is
- * omitted — `doc.id` is authoritative.
+ * guarantees, not user input. Rejections (e.g. permission-denied) propagate to the
+ * caller so the UI can surface them. `id` is omitted — `doc.id` is authoritative.
  */
 export async function submitDraftReport(
   coordinate: { latitude: number; longitude: number },
   input: { title: string; type: RoadEventType; description?: string },
-  end?: { latitude: number; longitude: number },
 ): Promise<void> {
   const now = Date.now();
   const report: Omit<RoadEvent, 'id'> = {
@@ -73,7 +69,5 @@ export async function submitDraftReport(
   };
   // Optional field — only write it when present (RoadEvent.description is optional).
   if (input.description) report.description = input.description;
-  // Optional end point — only write it when the reporter set one (single-point otherwise).
-  if (end) report.endPoint = end;
   await addDoc(collection(db, COLLECTION), report);
 }

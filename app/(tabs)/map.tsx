@@ -1,13 +1,12 @@
 import { FirebaseError } from 'firebase/app';
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet } from 'react-native';
-import MapView, { Marker, Polyline, type LatLng, type LongPressEvent, type MarkerDragStartEndEvent } from 'react-native-maps';
+import MapView, { Marker, type LatLng, type LongPressEvent, type MarkerDragStartEndEvent } from 'react-native-maps';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ReportForm, type ReportFormValues } from '@/components/report-form';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { useThemeColor } from '@/hooks/use-theme-color';
 import { useUserLocation } from '@/hooks/use-user-location';
 import { submitDraftReport, subscribeToActiveRoadEvents } from '@/lib/road-events';
 import type { RoadEvent } from '@/types/road-event';
@@ -27,14 +26,9 @@ export default function MapScreen() {
   const [events, setEvents] = useState<RoadEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const tintColor = useThemeColor({}, 'tint'); // line color for stretch (two-point) events
-
   // Candidate location for a new user report, captured by long-pressing the map.
   // Independent of events/location state; the report form will read it.
   const [draft, setDraft] = useState<LatLng | null>(null);
-  // Optional end point for the draft: null = single-point report. Set via "Dodaj kraj",
-  // dragged into place, cleared via "Ukloni kraj" or Cancel. Only user reports get this.
-  const [draftEnd, setDraftEnd] = useState<LatLng | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -46,24 +40,14 @@ export default function MapScreen() {
   // existing marker DOES fall through to the map and drop a draft pin — accepted deliberately.
   const handleMapLongPress = (e: LongPressEvent) => setDraft(e.nativeEvent.coordinate);
   const handleDraftDragEnd = (e: MarkerDragStartEndEvent) => setDraft(e.nativeEvent.coordinate);
-  const handleDraftEndDragEnd = (e: MarkerDragStartEndEvent) => setDraftEnd(e.nativeEvent.coordinate);
-
-  // Add an end point offset ~90 m NE of the start so it's grabbable, not hidden under the start
-  // pin; the user then drags it into place. Long-press still only sets/moves the start.
-  const addDraftEnd = () => {
-    if (!draft) return;
-    setDraftEnd({ latitude: draft.latitude + 0.0008, longitude: draft.longitude + 0.0008 });
-  };
-  const removeDraftEnd = () => setDraftEnd(null); // back to a single-point report
 
   const handleSubmit = async (values: ReportFormValues) => {
     if (!draft) return;
     setSubmitting(true);
     setSubmitError(null);
     try {
-      await submitDraftReport(draft, values, draftEnd ?? undefined);
+      await submitDraftReport(draft, values);
       setDraft(null);
-      setDraftEnd(null);
       setFormVisible(false); // close only on success; on failure the form stays open with values intact
       // No refetch: the report is written `pending`, and once the map filters to
       // status=='active' it shouldn't appear here anyway. Just confirm the write.
@@ -183,24 +167,14 @@ export default function MapScreen() {
         initialRegion={ZADAR_REGION}
         showsUserLocation={locationStatus === 'granted'}
         onLongPress={handleMapLongPress}>
-        {events.map((event) => {
-          const start = { latitude: event.latitude, longitude: event.longitude };
-          return (
-            // Marker carries the callout (title/description); Polyline can't. For a two-point
-            // event the marker stays at `start` — identical to a single-point event — and the
-            // line is ADDED. No `endPoint` (all existing docs) → no Polyline → unchanged render.
-            <Fragment key={event.id}>
-              <Marker coordinate={start} title={event.title} description={event.description} />
-              {event.endPoint && (
-                <Polyline
-                  coordinates={[start, event.endPoint]}
-                  strokeColor={tintColor}
-                  strokeWidth={4}
-                />
-              )}
-            </Fragment>
-          );
-        })}
+        {events.map((event) => (
+          <Marker
+            key={event.id}
+            coordinate={{ latitude: event.latitude, longitude: event.longitude }}
+            title={event.title}
+            description={event.description}
+          />
+        ))}
         {draft && (
           <Marker
             coordinate={draft}
@@ -209,20 +183,6 @@ export default function MapScreen() {
             draggable
             onDragEnd={handleDraftDragEnd}
           />
-        )}
-        {/* Optional end of a stretch: a second draggable pin (distinct color) + a live line
-            between the two. Line updates on drag-end (like the start pin), not continuously. */}
-        {draft && draftEnd && (
-          <>
-            <Marker
-              coordinate={draftEnd}
-              pinColor="yellow"
-              title="Kraj"
-              draggable
-              onDragEnd={handleDraftEndDragEnd}
-            />
-            <Polyline coordinates={[draft, draftEnd]} strokeColor={tintColor} strokeWidth={4} />
-          </>
         )}
       </MapView>
 
@@ -270,13 +230,9 @@ export default function MapScreen() {
             hitSlop={8}>
             <ThemedText type="link">Continue</ThemedText>
           </Pressable>
-          <Pressable onPress={draftEnd ? removeDraftEnd : addDraftEnd} disabled={submitting} hitSlop={8}>
-            <ThemedText type="link">{draftEnd ? 'Ukloni kraj' : 'Dodaj kraj'}</ThemedText>
-          </Pressable>
           <Pressable
             onPress={() => {
               setDraft(null);
-              setDraftEnd(null);
               setSubmitError(null);
               setFormVisible(false);
             }}
