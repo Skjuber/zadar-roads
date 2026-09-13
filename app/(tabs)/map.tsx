@@ -1,12 +1,13 @@
 import { FirebaseError } from 'firebase/app';
-import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet } from 'react-native';
-import MapView, { Marker, type LatLng, type LongPressEvent, type MarkerDragStartEndEvent } from 'react-native-maps';
+import { Fragment, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
+import MapView, { Marker, Polyline, type LatLng, type LongPressEvent, type MarkerDragStartEndEvent } from 'react-native-maps';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ReportForm, type ReportFormValues } from '@/components/report-form';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
+import { useThemeColor } from '@/hooks/use-theme-color';
 import { useUserLocation } from '@/hooks/use-user-location';
 import { submitDraftReport, subscribeToActiveRoadEvents } from '@/lib/road-events';
 import type { RoadEvent } from '@/types/road-event';
@@ -23,12 +24,18 @@ export default function MapScreen() {
   const insets = useSafeAreaInsets();
   const mapRef = useRef<MapView>(null);
   const { status: locationStatus, position } = useUserLocation();
+  const tintColor = useThemeColor({}, 'tint'); // color of the stretch line
   const [events, setEvents] = useState<RoadEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   // Candidate location for a new user report, captured by long-pressing the map.
   // Independent of events/location state; the report form will read it.
   const [draft, setDraft] = useState<LatLng | null>(null);
+  // Draft mode: 'start' → a long-press sets/moves the start; 'end' → a long-press sets/moves the
+  // stretch end. The start is edited by DRAGGING its marker (no draggable end marker — that's the
+  // iOS bug we removed), so the only way back to 'start' is "Ukloni kraj". User reports only.
+  const [draftMode, setDraftMode] = useState<'start' | 'end'>('start');
+  const [draftEnd, setDraftEnd] = useState<LatLng | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -38,7 +45,13 @@ export default function MapScreen() {
   // Long press is the deliberate "drop a pin here" gesture (Google Maps convention),
   // so a stray tap won't create a report. Verified on a physical iPhone: a long press on an
   // existing marker DOES fall through to the map and drop a draft pin — accepted deliberately.
-  const handleMapLongPress = (e: LongPressEvent) => setDraft(e.nativeEvent.coordinate);
+  // One handler, one branch on the mode — the gesture wiring is unchanged. In 'start' mode this is
+  // identical to before (setDraft); in 'end' mode the same long-press sets/moves the end point.
+  const handleMapLongPress = (e: LongPressEvent) => {
+    const coordinate = e.nativeEvent.coordinate;
+    if (draftMode === 'end') setDraftEnd(coordinate);
+    else setDraft(coordinate);
+  };
   const handleDraftDragEnd = (e: MarkerDragStartEndEvent) => setDraft(e.nativeEvent.coordinate);
 
   const handleSubmit = async (values: ReportFormValues) => {
@@ -46,8 +59,10 @@ export default function MapScreen() {
     setSubmitting(true);
     setSubmitError(null);
     try {
-      await submitDraftReport(draft, values);
+      await submitDraftReport(draft, values, draftEnd ?? undefined);
       setDraft(null);
+      setDraftEnd(null);
+      setDraftMode('start');
       setFormVisible(false); // close only on success; on failure the form stays open with values intact
       // No refetch: the report is written `pending`, and once the map filters to
       // status=='active' it shouldn't appear here anyway. Just confirm the write.
@@ -167,14 +182,33 @@ export default function MapScreen() {
         initialRegion={ZADAR_REGION}
         showsUserLocation={locationStatus === 'granted'}
         onLongPress={handleMapLongPress}>
-        {events.map((event) => (
-          <Marker
-            key={event.id}
-            coordinate={{ latitude: event.latitude, longitude: event.longitude }}
-            title={event.title}
-            description={event.description}
-          />
-        ))}
+        {events.map((event) => {
+          const start = { latitude: event.latitude, longitude: event.longitude };
+          return (
+            // Start Marker unchanged → single-point events render byte-identically. When the event
+            // has an endPoint, ALSO draw a non-draggable end pin + the connecting line (read path
+            // mirroring the draft flow). Same purple as the draft end pin.
+            <Fragment key={event.id}>
+              <Marker coordinate={start} title={event.title} description={event.description} />
+              {event.endPoint && (
+                <Marker
+                  key={`${event.id}-end`}
+                  coordinate={event.endPoint}
+                  pinColor="#8E24AA"
+                  title={event.title}
+                />
+              )}
+              {event.endPoint && (
+                <Polyline
+                  key={`${event.id}-line`}
+                  coordinates={[start, event.endPoint]}
+                  strokeColor={tintColor}
+                  strokeWidth={4}
+                />
+              )}
+            </Fragment>
+          );
+        })}
         {draft && (
           <Marker
             coordinate={draft}
@@ -183,6 +217,14 @@ export default function MapScreen() {
             draggable
             onDragEnd={handleDraftDragEnd}
           />
+        )}
+        {/* Stretch end: a NON-draggable marker (draggable was the exact prop that failed on iOS —
+            deliberately absent) at the long-pressed point, plus the connecting line. */}
+        {draft && draftEnd && (
+          <>
+            <Marker coordinate={draftEnd} pinColor="#8E24AA" title="Kraj" />
+            <Polyline coordinates={[draft, draftEnd]} strokeColor={tintColor} strokeWidth={4} />
+          </>
         )}
       </MapView>
 
@@ -218,28 +260,52 @@ export default function MapScreen() {
       )}
 
       {draft && (
-        <ThemedView style={[styles.banner, { bottom: cancelBottom }]}>
-          {submitting && <ActivityIndicator />}
-          <ThemedText type="defaultSemiBold">Report location set</ThemedText>
-          <Pressable
-            onPress={() => {
-              setSubmitError(null);
-              setFormVisible(true);
-            }}
-            disabled={submitting}
-            hitSlop={8}>
-            <ThemedText type="link">Continue</ThemedText>
-          </Pressable>
-          <Pressable
-            onPress={() => {
-              setDraft(null);
-              setSubmitError(null);
-              setFormVisible(false);
-            }}
-            disabled={submitting}
-            hitSlop={8}>
-            <ThemedText type="link">Cancel</ThemedText>
-          </Pressable>
+        <ThemedView style={[styles.banner, styles.draftPill, { bottom: cancelBottom }]}>
+          {/* Hint always tells the user what the next long-press will set. */}
+          <ThemedText type="defaultSemiBold" style={styles.draftHint}>
+            {draftMode === 'end'
+              ? 'Dugo pritisni za kraj — početak povuci prstom'
+              : 'Dugo pritisni za početak'}
+          </ThemedText>
+          <View style={styles.draftButtons}>
+            {submitting && <ActivityIndicator />}
+            {draftMode === 'end' ? (
+              <Pressable
+                onPress={() => {
+                  setDraftEnd(null);
+                  setDraftMode('start');
+                }}
+                disabled={submitting}
+                hitSlop={8}>
+                <ThemedText type="link">Ukloni kraj</ThemedText>
+              </Pressable>
+            ) : (
+              <Pressable onPress={() => setDraftMode('end')} disabled={submitting} hitSlop={8}>
+                <ThemedText type="link">Dodaj kraj</ThemedText>
+              </Pressable>
+            )}
+            <Pressable
+              onPress={() => {
+                setSubmitError(null);
+                setFormVisible(true);
+              }}
+              disabled={submitting}
+              hitSlop={8}>
+              <ThemedText type="link">Nastavi</ThemedText>
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                setDraft(null);
+                setDraftEnd(null);
+                setDraftMode('start');
+                setSubmitError(null);
+                setFormVisible(false);
+              }}
+              disabled={submitting}
+              hitSlop={8}>
+              <ThemedText type="link">Odustani</ThemedText>
+            </Pressable>
+          </View>
         </ThemedView>
       )}
 
@@ -275,5 +341,22 @@ const styles = StyleSheet.create({
     shadowRadius: 6,
     shadowOffset: { width: 0, height: 2 },
     elevation: 4,
+  },
+  // Draft pill is two rows (hint above, buttons below) — overrides the banner's row layout.
+  draftPill: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
+    gap: 8,
+    maxWidth: '92%',
+    borderRadius: 20, // softer than the 999 pill since it's now a multi-line card
+  },
+  draftHint: {
+    textAlign: 'center',
+  },
+  draftButtons: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 20,
   },
 });
