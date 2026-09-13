@@ -1,5 +1,8 @@
+import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
+import * as ImagePicker from 'expo-image-picker';
 import { useState } from 'react';
 import {
+  Image,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -34,6 +37,18 @@ const TYPE_LABELS: Record<RoadEventType, string> = {
 };
 const TYPE_OPTIONS = Object.keys(TYPE_LABELS) as RoadEventType[];
 
+// Byte size of a local file URI, for the compression before/after log. Best-effort: reads the
+// file into a blob just to measure it (dev logging only), so any failure returns null rather
+// than throwing into the capture flow.
+async function byteSize(uri: string): Promise<number | null> {
+  try {
+    const blob = await (await fetch(uri)).blob();
+    return blob.size;
+  } catch {
+    return null;
+  }
+}
+
 type Props = {
   visible: boolean;
   submitting: boolean;
@@ -46,6 +61,10 @@ export function ReportForm({ visible, submitting, error, onSubmit, onClose }: Pr
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [type, setType] = useState<RoadEventType>('construction');
+  // Optional attached photo (local URI only at this step — not uploaded, not submitted yet).
+  const [photoUri, setPhotoUri] = useState<string | null>(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoNote, setPhotoNote] = useState<string | null>(null); // permission/failure notice (Croatian)
 
   const textColor = useThemeColor({}, 'text');
   const iconColor = useThemeColor({}, 'icon');
@@ -53,6 +72,39 @@ export function ReportForm({ visible, submitting, error, onSubmit, onClose }: Pr
   const backgroundColor = useThemeColor({}, 'background');
 
   const canSubmit = title.trim().length > 0 && !submitting;
+
+  // Capture with the camera, then downscale/compress before keeping the URI. A raw iPhone photo
+  // is 3–5 MB; it must be shrunk before it ever reaches the network (upload comes in a later step).
+  async function handleCapturePhoto() {
+    setPhotoNote(null);
+    const perm = await ImagePicker.requestCameraPermissionsAsync();
+    if (!perm.granted) {
+      // Optional feature — never block the report over a declined camera permission.
+      setPhotoNote('Pristup kameri nije odobren — fotografija nije obavezna.');
+      return;
+    }
+    setPhotoBusy(true);
+    try {
+      const result = await ImagePicker.launchCameraAsync({ quality: 0.8 });
+      if (result.canceled) return; // discriminated union: canceled === true ⇒ assets === null
+      const asset = result.assets[0];
+      // New (non-deprecated) expo-image-manipulator API: resize to max width 1280 (height omitted
+      // keeps aspect ratio), then save as JPEG at compress 0.7.
+      const rendered = await ImageManipulator.manipulate(asset.uri).resize({ width: 1280 }).renderAsync();
+      const out = await rendered.saveAsync({ compress: 0.7, format: SaveFormat.JPEG });
+      const before = asset.fileSize ?? (await byteSize(asset.uri));
+      const after = await byteSize(out.uri);
+      console.log(
+        `[photo] ${before ?? '?'} → ${after ?? '?'} bytes  (${asset.width}×${asset.height} → ${out.width}×${out.height})`,
+      );
+      setPhotoUri(out.uri);
+    } catch (e) {
+      setPhotoNote('Snimanje fotografije nije uspjelo.');
+      console.log('[photo] capture failed', String(e));
+    } finally {
+      setPhotoBusy(false);
+    }
+  }
 
   function renderChips<T extends string>(
     options: T[],
@@ -131,6 +183,28 @@ export function ReportForm({ visible, submitting, error, onSubmit, onClose }: Pr
 
             <ThemedText style={styles.label}>Vrsta</ThemedText>
             {renderChips(TYPE_OPTIONS, TYPE_LABELS, type, setType)}
+
+            <ThemedText style={styles.label}>Fotografija</ThemedText>
+            {photoUri ? (
+              <View style={styles.photoRow}>
+                <Image source={{ uri: photoUri }} style={styles.thumb} />
+                <Pressable onPress={() => setPhotoUri(null)} disabled={submitting} hitSlop={8}>
+                  <ThemedText type="link">Ukloni fotografiju</ThemedText>
+                </Pressable>
+              </View>
+            ) : (
+              <Pressable
+                onPress={handleCapturePhoto}
+                disabled={submitting || photoBusy}
+                style={[styles.photoButton, { borderColor: iconColor }]}>
+                <ThemedText style={{ color: tintColor }}>
+                  {photoBusy ? 'Snimanje…' : 'Snimi fotografiju'}
+                </ThemedText>
+              </Pressable>
+            )}
+            {photoNote && (
+              <ThemedText style={[styles.note, { color: iconColor }]}>{photoNote}</ThemedText>
+            )}
 
             {error && (
               <ThemedText style={[styles.error, { color: iconColor }]}>
@@ -212,6 +286,29 @@ const styles = StyleSheet.create({
   chipText: {
     fontSize: 15,
     fontWeight: '600',
+  },
+  photoButton: {
+    alignSelf: 'flex-start',
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    marginTop: 4,
+  },
+  photoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginTop: 4,
+  },
+  thumb: {
+    width: 72,
+    height: 72,
+    borderRadius: 8,
+  },
+  note: {
+    marginTop: 4,
+    fontSize: 13,
   },
   error: {
     marginTop: 4,
