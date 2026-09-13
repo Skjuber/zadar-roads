@@ -52,6 +52,10 @@ export interface RoadEvent {
   // --- Human-facing content (Custom) ---
   title: string; // short label shown in the marker callout, e.g. "Ul. Ante Starčevića closed"
   description?: string; // optional free-text detail (DATEX rough analog: generalPublicComment)
+  photoUrl?: string; // Firebase Storage download URL of an optional user-attached photo.
+  // NOTE: RoadEventSource.user also declares a photoUrl (redundant now). This top-level field is
+  // canonical — trivial to read/write without narrowing the source union. Kept additive; the
+  // nested one can be removed in a later non-additive cleanup.
 
   // --- Location (DATEX-friendly: DATEX PointCoordinates) ---
   latitude: number; // WGS84; feeds Marker `coordinate` directly

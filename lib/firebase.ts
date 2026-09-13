@@ -1,5 +1,6 @@
 import { getApp, getApps, initializeApp } from 'firebase/app';
 import { getFirestore, initializeFirestore, type Firestore } from 'firebase/firestore';
+import { getStorage } from 'firebase/storage';
 
 // Firebase Web config for the zadar-roads project. These values are NOT secrets — they
 // identify the project to Firebase and ship in every client build. Access is governed by
@@ -27,4 +28,7 @@ try {
   db = getFirestore(app);
 }
 
-export { app, db };
+// Storage for user-submitted photos (bucket from firebaseConfig.storageBucket, EU multi-region).
+const storage = getStorage(app);
+
+export { app, db, storage };

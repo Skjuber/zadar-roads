@@ -2,6 +2,7 @@ import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 import { useState } from 'react';
 import {
+  ActivityIndicator,
   Image,
   KeyboardAvoidingView,
   Modal,
@@ -16,12 +17,16 @@ import {
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { useThemeColor } from '@/hooks/use-theme-color';
+import { uploadReportPhoto } from '@/lib/photo-storage';
+import { newReportId } from '@/lib/road-events';
 import type { RoadEventType } from '@/types/road-event';
 
 export type ReportFormValues = {
   title: string;
   type: RoadEventType;
   description?: string;
+  photoUrl?: string; // download URL, present only when a photo was uploaded
+  reportId?: string; // id reserved for the photo path, so the doc is written at the same id
 };
 
 // Type options are derived from the RoadEventType union via a Record<Union, string> label map: a
@@ -61,17 +66,56 @@ export function ReportForm({ visible, submitting, error, onSubmit, onClose }: Pr
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [type, setType] = useState<RoadEventType>('construction');
-  // Optional attached photo (local URI only at this step — not uploaded, not submitted yet).
+  // Optional attached photo: local compressed URI (from the camera) until submit uploads it.
   const [photoUri, setPhotoUri] = useState<string | null>(null);
-  const [photoBusy, setPhotoBusy] = useState(false);
-  const [photoNote, setPhotoNote] = useState<string | null>(null); // permission/failure notice (Croatian)
+  const [photoBusy, setPhotoBusy] = useState(false); // camera capture in progress
+  const [photoNote, setPhotoNote] = useState<string | null>(null); // capture permission/failure notice
+  const [uploading, setUploading] = useState(false); // photo upload to Storage in progress
+  const [uploadFailed, setUploadFailed] = useState(false); // last upload attempt failed → offer retry / skip
 
   const textColor = useThemeColor({}, 'text');
   const iconColor = useThemeColor({}, 'icon');
   const tintColor = useThemeColor({}, 'tint');
   const backgroundColor = useThemeColor({}, 'background');
 
-  const canSubmit = title.trim().length > 0 && !submitting;
+  // `submitting` (from the parent) covers the Firestore write; `uploading` is our own photo-upload
+  // phase that runs first. Both block re-entry and input edits.
+  const busy = submitting || uploading;
+  const canSubmit = title.trim().length > 0 && !busy;
+
+  function submitValues(extra?: { photoUrl: string; reportId: string }) {
+    onSubmit({
+      title: title.trim(),
+      type,
+      description: description.trim() || undefined,
+      photoUrl: extra?.photoUrl,
+      reportId: extra?.reportId,
+    });
+  }
+
+  // Orchestrates the correct order: upload the photo, get its URL, THEN let the parent create the
+  // Firestore document (via onSubmit → submitDraftReport). Never the reverse, so a document never
+  // points at a file that isn't there. No photo → submit straight through.
+  async function handleSubmitPress() {
+    if (!canSubmit) return;
+    if (!photoUri) {
+      submitValues();
+      return;
+    }
+    setUploadFailed(false);
+    setUploading(true);
+    try {
+      const reportId = newReportId(); // reserve the id so the doc and the photo folder match
+      const photoUrl = await uploadReportPhoto(photoUri, reportId);
+      submitValues({ photoUrl, reportId });
+    } catch (e) {
+      // Never silently drop the photo — surface it and let the user retry or submit without it.
+      setUploadFailed(true);
+      console.log('[photo] upload failed', String(e));
+    } finally {
+      setUploading(false);
+    }
+  }
 
   // Capture with the camera, then downscale/compress before keeping the URI. A raw iPhone photo
   // is 3–5 MB; it must be shrunk before it ever reaches the network (upload comes in a later step).
@@ -188,14 +232,14 @@ export function ReportForm({ visible, submitting, error, onSubmit, onClose }: Pr
             {photoUri ? (
               <View style={styles.photoRow}>
                 <Image source={{ uri: photoUri }} style={styles.thumb} />
-                <Pressable onPress={() => setPhotoUri(null)} disabled={submitting} hitSlop={8}>
+                <Pressable onPress={() => setPhotoUri(null)} disabled={busy} hitSlop={8}>
                   <ThemedText type="link">Ukloni fotografiju</ThemedText>
                 </Pressable>
               </View>
             ) : (
               <Pressable
                 onPress={handleCapturePhoto}
-                disabled={submitting || photoBusy}
+                disabled={busy || photoBusy}
                 style={[styles.photoButton, { borderColor: iconColor }]}>
                 <ThemedText style={{ color: tintColor }}>
                   {photoBusy ? 'Snimanje…' : 'Snimi fotografiju'}
@@ -212,22 +256,33 @@ export function ReportForm({ visible, submitting, error, onSubmit, onClose }: Pr
               </ThemedText>
             )}
 
+            {/* Upload failed: never silently drop the photo — offer submit-without-photo here, while
+                the main button below becomes "Pokušaj ponovno" (retry the upload). */}
+            {uploadFailed && (
+              <View style={styles.uploadFailedRow}>
+                <ThemedText style={[styles.error, { color: iconColor }]}>
+                  Slanje fotografije nije uspjelo.
+                </ThemedText>
+                <Pressable onPress={() => submitValues()} disabled={busy} hitSlop={8}>
+                  <ThemedText type="link">Pošalji bez fotografije</ThemedText>
+                </Pressable>
+              </View>
+            )}
+
             <View style={styles.actions}>
-              <Pressable onPress={onClose} disabled={submitting} hitSlop={8}>
+              {busy && <ActivityIndicator />}
+              <Pressable onPress={onClose} disabled={busy} hitSlop={8}>
                 <ThemedText type="link">Odustani</ThemedText>
               </Pressable>
-              <Pressable
-                onPress={() =>
-                  onSubmit({
-                    title: title.trim(),
-                    type,
-                    description: description.trim() || undefined,
-                  })
-                }
-                disabled={!canSubmit}
-                hitSlop={8}>
+              <Pressable onPress={handleSubmitPress} disabled={!canSubmit} hitSlop={8}>
                 <ThemedText type="link" style={!canSubmit && styles.disabled}>
-                  {submitting ? 'Slanje…' : 'Pošalji'}
+                  {uploading
+                    ? 'Slanje fotografije…'
+                    : submitting
+                      ? 'Slanje…'
+                      : uploadFailed
+                        ? 'Pokušaj ponovno'
+                        : 'Pošalji'}
                 </ThemedText>
               </Pressable>
             </View>
@@ -311,6 +366,14 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
   error: {
+    marginTop: 4,
+  },
+  uploadFailedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 12,
     marginTop: 4,
   },
   actions: {

@@ -1,8 +1,10 @@
 import {
   addDoc,
   collection,
+  doc,
   onSnapshot,
   query,
+  setDoc,
   where,
   type FirestoreError,
   type Unsubscribe,
@@ -41,15 +43,33 @@ export function subscribeToActiveRoadEvents(
 }
 
 /**
+ * Mint a RoadEvent document id WITHOUT writing anything. Lets the caller upload a photo to
+ * `reports/{id}/…` first and then create the document at the SAME id, so the document and its
+ * photo share an id and the document is only ever written after its file exists.
+ */
+export function newReportId(): string {
+  return doc(collection(db, COLLECTION)).id;
+}
+
+/**
  * Write a user-submitted RoadEvent at the given point from the report form's values.
  * `title`/`type` come from the form; `severity`, `status: 'pending'`, and
  * `source.kind: 'user'` stay hardcoded here — they are moderation/provenance
- * guarantees, not user input. Rejections (e.g. permission-denied) propagate to the
- * caller so the UI can surface them. `id` is omitted — `doc.id` is authoritative.
+ * guarantees, not user input. `photoUrl` is written only when present (same `if (present)`
+ * pattern as `description`). When `reportId` is provided (the photo path reserved the id up
+ * front), the doc is written at that id via `setDoc` so it matches the photo folder; otherwise
+ * `addDoc` assigns one. Rejections (e.g. permission-denied) propagate to the caller so the UI
+ * can surface them. The stored `id` field is omitted — `doc.id` is authoritative.
  */
 export async function submitDraftReport(
   coordinate: { latitude: number; longitude: number },
-  input: { title: string; type: RoadEventType; description?: string },
+  input: {
+    title: string;
+    type: RoadEventType;
+    description?: string;
+    photoUrl?: string;
+    reportId?: string;
+  },
 ): Promise<void> {
   const now = Date.now();
   const report: Omit<RoadEvent, 'id'> = {
@@ -67,7 +87,14 @@ export async function submitDraftReport(
     createdAt: now,
     updatedAt: now,
   };
-  // Optional field — only write it when present (RoadEvent.description is optional).
+  // Optional fields — only write when present (both optional on RoadEvent).
   if (input.description) report.description = input.description;
-  await addDoc(collection(db, COLLECTION), report);
+  if (input.photoUrl) report.photoUrl = input.photoUrl;
+
+  if (input.reportId) {
+    // Photo path: id was reserved before upload so the doc and its photo folder share it.
+    await setDoc(doc(db, COLLECTION, input.reportId), report);
+  } else {
+    await addDoc(collection(db, COLLECTION), report);
+  }
 }
