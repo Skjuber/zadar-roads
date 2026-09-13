@@ -60,9 +60,10 @@ export interface RoadEvent {
   // --- Location (DATEX-friendly: DATEX PointCoordinates) ---
   latitude: number; // WGS84; feeds Marker `coordinate` directly
   longitude: number; // WGS84
-  endPoint?: { latitude: number; longitude: number }; // WGS84 optional end of a stretch (user reports).
-  // Absent = single-point event (one marker); present = renders as a line start→endPoint.
-  // Both-or-neither by construction. DATEX-friendly: a lean stand-in for a linear location reference.
+  path?: { latitude: number; longitude: number }[]; // WGS84 additional points AFTER `coordinate`
+  // (user reports). `coordinate` is the first point and is NOT duplicated here. Rendered line is
+  // [coordinate, ...path]. Absent = single-point event; when present it has ≥1 element (never []).
+  // DATEX-friendly: a lean stand-in for a linear location reference.
   roadName?: string; // e.g. "D8" or a city street name (DATEX road location reference)
 
   // --- Validity window (DATEX-friendly: validityTimeSpecification) ---

@@ -20,6 +20,9 @@ const ZADAR_REGION = {
   longitudeDelta: 0.06,
 };
 
+// Max extra points a user can append after the start (keeps a report a report, not a survey).
+const MAX_PATH_POINTS = 10;
+
 export default function MapScreen() {
   const insets = useSafeAreaInsets();
   const mapRef = useRef<MapView>(null);
@@ -31,11 +34,12 @@ export default function MapScreen() {
   // Candidate location for a new user report, captured by long-pressing the map.
   // Independent of events/location state; the report form will read it.
   const [draft, setDraft] = useState<LatLng | null>(null);
-  // Draft mode: 'start' → a long-press sets/moves the start; 'end' → a long-press sets/moves the
-  // stretch end. The start is edited by DRAGGING its marker (no draggable end marker — that's the
-  // iOS bug we removed), so the only way back to 'start' is "Ukloni kraj". User reports only.
-  const [draftMode, setDraftMode] = useState<'start' | 'end'>('start');
-  const [draftEnd, setDraftEnd] = useState<LatLng | null>(null);
+  // Draft mode: 'start' → a long-press sets/moves the start; 'path' → each long-press APPENDS a
+  // point to draftPath. The start is edited by DRAGGING its marker (path points are non-draggable —
+  // that's the iOS bug we removed), so the way back to 'start' is removing all path points. User
+  // reports only. The rendered/stored line is [draft, ...draftPath] — the start is never in draftPath.
+  const [draftMode, setDraftMode] = useState<'start' | 'path'>('start');
+  const [draftPath, setDraftPath] = useState<LatLng[]>([]);
 
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -46,22 +50,34 @@ export default function MapScreen() {
   // so a stray tap won't create a report. Verified on a physical iPhone: a long press on an
   // existing marker DOES fall through to the map and drop a draft pin — accepted deliberately.
   // One handler, one branch on the mode — the gesture wiring is unchanged. In 'start' mode this is
-  // identical to before (setDraft); in 'end' mode the same long-press sets/moves the end point.
+  // identical to before (setDraft); in 'path' mode the same long-press APPENDS a point (capped at
+  // MAX_PATH_POINTS). Functional updater avoids a stale draftPath closure; at the cap it returns the
+  // array unchanged (further presses ignored — the pill hint explains why, so it's not silent).
   const handleMapLongPress = (e: LongPressEvent) => {
     const coordinate = e.nativeEvent.coordinate;
-    if (draftMode === 'end') setDraftEnd(coordinate);
-    else setDraft(coordinate);
+    if (draftMode === 'path') {
+      setDraftPath((prev) => (prev.length >= MAX_PATH_POINTS ? prev : [...prev, coordinate]));
+    } else {
+      setDraft(coordinate);
+    }
   };
   const handleDraftDragEnd = (e: MarkerDragStartEndEvent) => setDraft(e.nativeEvent.coordinate);
+
+  // Remove the last appended point; when none remain, drop back to 'start' mode.
+  const removeLastPathPoint = () => {
+    const next = draftPath.slice(0, -1);
+    setDraftPath(next);
+    if (next.length === 0) setDraftMode('start');
+  };
 
   const handleSubmit = async (values: ReportFormValues) => {
     if (!draft) return;
     setSubmitting(true);
     setSubmitError(null);
     try {
-      await submitDraftReport(draft, values, draftEnd ?? undefined);
+      await submitDraftReport(draft, values, draftPath.length ? draftPath : undefined);
       setDraft(null);
-      setDraftEnd(null);
+      setDraftPath([]);
       setDraftMode('start');
       setFormVisible(false); // close only on success; on failure the form stays open with values intact
       // No refetch: the report is written `pending`, and once the map filters to
@@ -186,26 +202,26 @@ export default function MapScreen() {
           const start = { latitude: event.latitude, longitude: event.longitude };
           return (
             // Start Marker unchanged → single-point events render byte-identically. When the event
-            // has an endPoint, ALSO draw a non-draggable end pin + the connecting line (read path
-            // mirroring the draft flow). Same purple as the draft end pin.
+            // has a path, ALSO draw the line over [start, ...path] and a non-draggable purple pin at
+            // each path point (mirrors the draft flow; same purple).
             <Fragment key={event.id}>
               <Marker coordinate={start} title={event.title} description={event.description} />
-              {event.endPoint && (
-                <Marker
-                  key={`${event.id}-end`}
-                  coordinate={event.endPoint}
-                  pinColor="#8E24AA"
-                  title={event.title}
-                />
-              )}
-              {event.endPoint && (
+              {event.path && event.path.length > 0 && (
                 <Polyline
                   key={`${event.id}-line`}
-                  coordinates={[start, event.endPoint]}
+                  coordinates={[start, ...event.path]}
                   strokeColor={tintColor}
                   strokeWidth={4}
                 />
               )}
+              {event.path?.map((point, i) => (
+                <Marker
+                  key={`${event.id}-path-${i}`}
+                  coordinate={point}
+                  pinColor="#8E24AA"
+                  title={event.title}
+                />
+              ))}
             </Fragment>
           );
         })}
@@ -218,12 +234,14 @@ export default function MapScreen() {
             onDragEnd={handleDraftDragEnd}
           />
         )}
-        {/* Stretch end: a NON-draggable marker (draggable was the exact prop that failed on iOS —
-            deliberately absent) at the long-pressed point, plus the connecting line. */}
-        {draft && draftEnd && (
+        {/* Path points: NON-draggable purple markers (draggable was the exact prop that failed on
+            iOS — deliberately absent) at each long-pressed point, plus the line [draft, ...path]. */}
+        {draft && draftPath.length > 0 && (
           <>
-            <Marker coordinate={draftEnd} pinColor="#8E24AA" title="Kraj" />
-            <Polyline coordinates={[draft, draftEnd]} strokeColor={tintColor} strokeWidth={4} />
+            <Polyline coordinates={[draft, ...draftPath]} strokeColor={tintColor} strokeWidth={4} />
+            {draftPath.map((point, i) => (
+              <Marker key={`draft-path-${i}`} coordinate={point} pinColor="#8E24AA" title="Točka" />
+            ))}
           </>
         )}
       </MapView>
@@ -261,27 +279,23 @@ export default function MapScreen() {
 
       {draft && (
         <ThemedView style={[styles.banner, styles.draftPill, { bottom: cancelBottom }]}>
-          {/* Hint always tells the user what the next long-press will set. */}
+          {/* Hint always tells the user what the next long-press will do, with progress in path mode. */}
           <ThemedText type="defaultSemiBold" style={styles.draftHint}>
-            {draftMode === 'end'
-              ? 'Dugo pritisni za kraj — početak povuci prstom'
+            {draftMode === 'path'
+              ? draftPath.length >= MAX_PATH_POINTS
+                ? `Dostignut maksimum (${MAX_PATH_POINTS}/${MAX_PATH_POINTS})`
+                : `Dugo pritisni za sljedeću točku (${draftPath.length}/${MAX_PATH_POINTS})`
               : 'Dugo pritisni za početak'}
           </ThemedText>
           <View style={styles.draftButtons}>
             {submitting && <ActivityIndicator />}
-            {draftMode === 'end' ? (
-              <Pressable
-                onPress={() => {
-                  setDraftEnd(null);
-                  setDraftMode('start');
-                }}
-                disabled={submitting}
-                hitSlop={8}>
-                <ThemedText type="link">Ukloni kraj</ThemedText>
+            {draftMode === 'path' ? (
+              <Pressable onPress={removeLastPathPoint} disabled={submitting} hitSlop={8}>
+                <ThemedText type="link">Ukloni zadnju točku</ThemedText>
               </Pressable>
             ) : (
-              <Pressable onPress={() => setDraftMode('end')} disabled={submitting} hitSlop={8}>
-                <ThemedText type="link">Dodaj kraj</ThemedText>
+              <Pressable onPress={() => setDraftMode('path')} disabled={submitting} hitSlop={8}>
+                <ThemedText type="link">Dodaj točku</ThemedText>
               </Pressable>
             )}
             <Pressable
@@ -296,7 +310,7 @@ export default function MapScreen() {
             <Pressable
               onPress={() => {
                 setDraft(null);
-                setDraftEnd(null);
+                setDraftPath([]);
                 setDraftMode('start');
                 setSubmitError(null);
                 setFormVisible(false);

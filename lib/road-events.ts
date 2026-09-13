@@ -55,9 +55,10 @@ export function newReportId(): string {
  * Write a user-submitted RoadEvent at the given point from the report form's values.
  * `title`/`type` come from the form; `severity`, `status: 'pending'`, and
  * `source.kind: 'user'` stay hardcoded here — they are moderation/provenance
- * guarantees, not user input. `photoUrl` and `end` are written only when present (same
- * `if (present)` pattern as `description`). `end` is the optional stretch end point — map-owned,
- * not a form field, so it's a separate positional arg. When `reportId` is provided (the photo
+ * guarantees, not user input. `photoUrl` and `path` are written only when present (same
+ * `if (present)` pattern as `description`). `path` is the optional list of extra points after the
+ * start — map-owned, not a form field, so it's a separate positional arg; an empty array is never
+ * written (the field is omitted). When `reportId` is provided (the photo
  * path reserved the id up front), the doc is written at that id via `setDoc` so it matches the
  * photo folder; otherwise `addDoc` assigns one. Rejections (e.g. permission-denied) propagate to
  * the caller so the UI can surface them. The stored `id` field is omitted — `doc.id` is authoritative.
@@ -71,7 +72,7 @@ export async function submitDraftReport(
     photoUrl?: string;
     reportId?: string;
   },
-  end?: { latitude: number; longitude: number },
+  path?: { latitude: number; longitude: number }[],
 ): Promise<void> {
   const now = Date.now();
   const report: Omit<RoadEvent, 'id'> = {
@@ -92,7 +93,7 @@ export async function submitDraftReport(
   // Optional fields — only write when present (both optional on RoadEvent).
   if (input.description) report.description = input.description;
   if (input.photoUrl) report.photoUrl = input.photoUrl;
-  if (end) report.endPoint = end;
+  if (path && path.length) report.path = path; // never write an empty array — omit instead
 
   if (input.reportId) {
     // Photo path: id was reserved before upload so the doc and its photo folder share it.
