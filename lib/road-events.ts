@@ -70,6 +70,7 @@ export async function submitDraftReport(
     type: RoadEventType;
     description?: string;
     photoUrl?: string;
+    photoSource?: 'camera' | 'library';
     reportId?: string;
   },
   path?: { latitude: number; longitude: number }[],
@@ -93,6 +94,7 @@ export async function submitDraftReport(
   // Optional fields — only write when present (both optional on RoadEvent).
   if (input.description) report.description = input.description;
   if (input.photoUrl) report.photoUrl = input.photoUrl;
+  if (input.photoSource) report.photoSource = input.photoSource; // travels with photoUrl
   if (path && path.length) report.path = path; // never write an empty array — omit instead
 
   if (input.reportId) {

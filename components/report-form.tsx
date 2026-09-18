@@ -26,6 +26,7 @@ export type ReportFormValues = {
   type: RoadEventType;
   description?: string;
   photoUrl?: string; // download URL, present only when a photo was uploaded
+  photoSource?: 'camera' | 'library'; // how that photo was obtained (travels with photoUrl)
   reportId?: string; // id reserved for the photo path, so the doc is written at the same id
 };
 
@@ -66,10 +67,11 @@ export function ReportForm({ visible, submitting, error, onSubmit, onClose }: Pr
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [type, setType] = useState<RoadEventType>('construction');
-  // Optional attached photo: local compressed URI (from the camera) until submit uploads it.
+  // Optional attached photo: local compressed URI (from camera or library) until submit uploads it.
   const [photoUri, setPhotoUri] = useState<string | null>(null);
-  const [photoBusy, setPhotoBusy] = useState(false); // camera capture in progress
-  const [photoNote, setPhotoNote] = useState<string | null>(null); // capture permission/failure notice
+  const [photoSource, setPhotoSource] = useState<'camera' | 'library' | null>(null); // which button was used
+  const [photoBusy, setPhotoBusy] = useState(false); // pick + compress in progress (either source)
+  const [photoNote, setPhotoNote] = useState<string | null>(null); // permission/failure notice
   const [uploading, setUploading] = useState(false); // photo upload to Storage in progress
   const [uploadFailed, setUploadFailed] = useState(false); // last upload attempt failed → offer retry / skip
 
@@ -89,6 +91,7 @@ export function ReportForm({ visible, submitting, error, onSubmit, onClose }: Pr
       type,
       description: description.trim() || undefined,
       photoUrl: extra?.photoUrl,
+      photoSource: extra ? (photoSource ?? undefined) : undefined, // only with an uploaded photo
       reportId: extra?.reportId,
     });
   }
@@ -117,19 +120,30 @@ export function ReportForm({ visible, submitting, error, onSubmit, onClose }: Pr
     }
   }
 
-  // Capture with the camera, then downscale/compress before keeping the URI. A raw iPhone photo
-  // is 3–5 MB; it must be shrunk before it ever reaches the network (upload comes in a later step).
-  async function handleCapturePhoto() {
+  // One shared flow for BOTH photo sources: the permission call and picker launch branch on `source`;
+  // everything after the picker returns — compress, size log, preview + source state — lives here once
+  // (no duplication). A raw iPhone photo is 3–5 MB; it must be shrunk before it ever hits the network.
+  async function pickPhoto(source: 'camera' | 'library') {
     setPhotoNote(null);
-    const perm = await ImagePicker.requestCameraPermissionsAsync();
+    const perm =
+      source === 'camera'
+        ? await ImagePicker.requestCameraPermissionsAsync()
+        : await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!perm.granted) {
-      // Optional feature — never block the report over a declined camera permission.
-      setPhotoNote('Pristup kameri nije odobren — fotografija nije obavezna.');
+      // Optional feature — never block the report over a declined permission.
+      setPhotoNote(
+        source === 'camera'
+          ? 'Pristup kameri nije odobren — fotografija nije obavezna.'
+          : 'Pristup galeriji nije odobren — fotografija nije obavezna.',
+      );
       return;
     }
     setPhotoBusy(true);
     try {
-      const result = await ImagePicker.launchCameraAsync({ quality: 0.8 });
+      const result =
+        source === 'camera'
+          ? await ImagePicker.launchCameraAsync({ quality: 0.8 })
+          : await ImagePicker.launchImageLibraryAsync({ quality: 0.8 });
       if (result.canceled) return; // discriminated union: canceled === true ⇒ assets === null
       const asset = result.assets[0];
       // New (non-deprecated) expo-image-manipulator API: resize to max width 1280 (height omitted
@@ -139,12 +153,15 @@ export function ReportForm({ visible, submitting, error, onSubmit, onClose }: Pr
       const before = asset.fileSize ?? (await byteSize(asset.uri));
       const after = await byteSize(out.uri);
       console.log(
-        `[photo] ${before ?? '?'} → ${after ?? '?'} bytes  (${asset.width}×${asset.height} → ${out.width}×${out.height})`,
+        `[photo] ${source} ${before ?? '?'} → ${after ?? '?'} bytes  (${asset.width}×${asset.height} → ${out.width}×${out.height})`,
       );
       setPhotoUri(out.uri);
+      setPhotoSource(source);
     } catch (e) {
-      setPhotoNote('Snimanje fotografije nije uspjelo.');
-      console.log('[photo] capture failed', String(e));
+      setPhotoNote(
+        source === 'camera' ? 'Snimanje fotografije nije uspjelo.' : 'Odabir fotografije nije uspio.',
+      );
+      console.log('[photo]', source, 'failed', String(e));
     } finally {
       setPhotoBusy(false);
     }
@@ -232,19 +249,36 @@ export function ReportForm({ visible, submitting, error, onSubmit, onClose }: Pr
             {photoUri ? (
               <View style={styles.photoRow}>
                 <Image source={{ uri: photoUri }} style={styles.thumb} />
-                <Pressable onPress={() => setPhotoUri(null)} disabled={busy} hitSlop={8}>
+                <Pressable
+                  onPress={() => {
+                    setPhotoUri(null);
+                    setPhotoSource(null);
+                  }}
+                  disabled={busy}
+                  hitSlop={8}>
                   <ThemedText type="link">Ukloni fotografiju</ThemedText>
                 </Pressable>
               </View>
+            ) : photoBusy ? (
+              <View style={styles.photoRow}>
+                <ActivityIndicator />
+                <ThemedText style={{ color: iconColor }}>Obrada…</ThemedText>
+              </View>
             ) : (
-              <Pressable
-                onPress={handleCapturePhoto}
-                disabled={busy || photoBusy}
-                style={[styles.photoButton, { borderColor: iconColor }]}>
-                <ThemedText style={{ color: tintColor }}>
-                  {photoBusy ? 'Snimanje…' : 'Snimi fotografiju'}
-                </ThemedText>
-              </Pressable>
+              <View style={styles.photoButtonsRow}>
+                <Pressable
+                  onPress={() => pickPhoto('camera')}
+                  disabled={busy}
+                  style={[styles.photoButton, { borderColor: iconColor }]}>
+                  <ThemedText style={{ color: tintColor }}>Snimi fotografiju</ThemedText>
+                </Pressable>
+                <Pressable
+                  onPress={() => pickPhoto('library')}
+                  disabled={busy}
+                  style={[styles.photoButton, { borderColor: iconColor }]}>
+                  <ThemedText style={{ color: tintColor }}>Odaberi iz galerije</ThemedText>
+                </Pressable>
+              </View>
             )}
             {photoNote && (
               <ThemedText style={[styles.note, { color: iconColor }]}>{photoNote}</ThemedText>
@@ -342,13 +376,17 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '600',
   },
+  photoButtonsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 4,
+  },
   photoButton: {
-    alignSelf: 'flex-start',
     borderWidth: 1,
     borderRadius: 10,
     paddingHorizontal: 14,
     paddingVertical: 10,
-    marginTop: 4,
   },
   photoRow: {
     flexDirection: 'row',

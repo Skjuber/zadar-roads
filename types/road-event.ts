@@ -53,6 +53,9 @@ export interface RoadEvent {
   title: string; // short label shown in the marker callout, e.g. "Ul. Ante Starčevića closed"
   description?: string; // optional free-text detail (DATEX rough analog: generalPublicComment)
   photoUrl?: string; // Firebase Storage download URL of an optional user-attached photo.
+  photoSource?: 'camera' | 'library'; // how that photo was obtained — 'camera' = shot in-app (evidence
+  // it's current), 'library' = picked from the device (could be from anywhere/any time). Only set
+  // alongside photoUrl; lets the approver judge recency.
   // NOTE: RoadEventSource.user also declares a photoUrl (redundant now). This top-level field is
   // canonical — trivial to read/write without narrowing the source union. Kept additive; the
   // nested one can be removed in a later non-additive cleanup.
