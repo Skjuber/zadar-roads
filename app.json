@@ -11,13 +11,23 @@
       "supportsTablet": true
     },
     "android": {
+      "package": "hr.zadarroads.app",
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION"
+      ],
+      "config": {
+        "googleMaps": {
+          "apiKey": "<paste key here>"
+        }
+      }
     },
     "web": {
       "output": "static",
@@ -46,11 +56,25 @@
       "expo-font",
       "expo-image",
       "expo-status-bar",
-      "expo-web-browser"
+      "expo-web-browser",
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "Aplikacija koristi kameru za fotografiranje radova na cesti.",
+          "photosPermission": "Aplikacija pristupa fotografijama kako biste priložili sliku radova na cesti.",
+          "microphonePermission": false
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "89acd805-7ca7-4ee2-93c9-5ebd75e8724a"
+      }
     }
   }
 }
