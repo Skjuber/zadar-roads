@@ -16,6 +16,7 @@ import {
 
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
+import { ROAD_EVENT_TYPE_LABELS } from '@/constants/road-event-labels';
 import { useThemeColor } from '@/hooks/use-theme-color';
 import { uploadReportPhoto } from '@/lib/photo-storage';
 import { newReportId } from '@/lib/road-events';
@@ -30,18 +31,10 @@ export type ReportFormValues = {
   reportId?: string; // id reserved for the photo path, so the doc is written at the same id
 };
 
-// Type options are derived from the RoadEventType union via a Record<Union, string> label map: a
-// Record keyed by the union forces tsc to error if a member is missing, so display labels can't
-// silently drift from types/road-event.ts. Only the display text is Croatian — the keys (the
-// stored union values) are unchanged.
-const TYPE_LABELS: Record<RoadEventType, string> = {
-  construction: 'Gradilište',
-  roadworks: 'Radovi',
-  closure: 'Zatvoreno',
-  accident: 'Nesreća',
-  other: 'Ostalo',
-};
-const TYPE_OPTIONS = Object.keys(TYPE_LABELS) as RoadEventType[];
+// Type chips are derived from the shared ROAD_EVENT_TYPE_LABELS Record (constants/road-event-labels.ts),
+// so the form and the event-details modal can't drift and a new union member fails to compile until it
+// has a label. Keys are the stored union values; only the display text is Croatian.
+const TYPE_OPTIONS = Object.keys(ROAD_EVENT_TYPE_LABELS) as RoadEventType[];
 
 // Byte size of a local file URI, for the compression before/after log. Best-effort: reads the
 // file into a blob just to measure it (dev logging only), so any failure returns null rather
@@ -243,7 +236,7 @@ export function ReportForm({ visible, submitting, error, onSubmit, onClose }: Pr
             />
 
             <ThemedText style={styles.label}>Vrsta</ThemedText>
-            {renderChips(TYPE_OPTIONS, TYPE_LABELS, type, setType)}
+            {renderChips(TYPE_OPTIONS, ROAD_EVENT_TYPE_LABELS, type, setType)}
 
             <ThemedText style={styles.label}>Fotografija</ThemedText>
             {photoUri ? (

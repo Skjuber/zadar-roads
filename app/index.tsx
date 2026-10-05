@@ -4,6 +4,7 @@ import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 import MapView, { Marker, Polyline, type LatLng, type LongPressEvent, type MarkerDragStartEndEvent } from 'react-native-maps';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { EventDetails } from '@/components/event-details';
 import { ReportForm, type ReportFormValues } from '@/components/report-form';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
@@ -31,6 +32,8 @@ export default function MapScreen() {
   const [events, setEvents] = useState<RoadEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // The event whose detail modal is open (null = closed). Set by tapping a marker.
+  const [selected, setSelected] = useState<RoadEvent | null>(null);
   // Candidate location for a new user report, captured by long-pressing the map.
   // Independent of events/location state; the report form will read it.
   const [draft, setDraft] = useState<LatLng | null>(null);
@@ -201,11 +204,10 @@ export default function MapScreen() {
         {events.map((event) => {
           const start = { latitude: event.latitude, longitude: event.longitude };
           return (
-            // Start Marker unchanged → single-point events render byte-identically. When the event
-            // has a path, ALSO draw the line over [start, ...path] and a non-draggable purple pin at
-            // each path point (mirrors the draft flow; same purple).
+            // No title/description on the markers → no native callout; tapping opens the detail modal
+            // instead (onPress). Line + purple path pins when the event has a path (mirrors the draft).
             <Fragment key={event.id}>
-              <Marker coordinate={start} title={event.title} description={event.description} />
+              <Marker coordinate={start} onPress={() => setSelected(event)} />
               {event.path && event.path.length > 0 && (
                 <Polyline
                   key={`${event.id}-line`}
@@ -219,7 +221,7 @@ export default function MapScreen() {
                   key={`${event.id}-path-${i}`}
                   coordinate={point}
                   pinColor="#8E24AA"
-                  title={event.title}
+                  onPress={() => setSelected(event)}
                 />
               ))}
             </Fragment>
@@ -330,6 +332,8 @@ export default function MapScreen() {
         onSubmit={handleSubmit}
         onClose={() => setFormVisible(false)}
       />
+
+      <EventDetails event={selected} onClose={() => setSelected(null)} />
     </ThemedView>
   );
 }
